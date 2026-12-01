@@ -60,6 +60,17 @@ function detectUserName(messages){
   }
   return localStorage.getItem('jack.userName')||'';
 }
+function rememberFromMessage(text){
+  const value=text.trim();
+  const explicit=value.match(/(?:запомни(?:\s+мне)?|сохрани\s+в\s+памяти)\s*[:—-]?\s*(.{3,240})/i);
+  const preference=value.match(/((?:я\s+)?(?:предпочитаю|люблю|не\s+люблю|мне\s+нравится|мне\s+не\s+нравится|моя\s+цель\s+—|моя\s+цель\s+-)\s+.{3,180})[.!?]?$/i);
+  const fact=explicit?.[1]?.trim()||preference?.[1]?.trim();
+  if(!fact)return;
+  const current=(localStorage.getItem('jack.memory')||'').split('\n').map(x=>x.trim()).filter(Boolean);
+  if(!current.some(x=>x.toLocaleLowerCase('ru')===fact.toLocaleLowerCase('ru')))current.push(fact);
+  localStorage.setItem('jack.memory',current.slice(-20).map(x=>'• '+x.replace(/^[•-]\s*/, '')).join('\n'));
+}
+
 async function send(){
   if(sending)return;
   const text=$('prompt').value.trim();if(!text)return;
@@ -71,6 +82,12 @@ async function send(){
   addMessage({role:'user',content:text});persist();
   const savedName=detectUserName(c.messages);
   if(savedName)localStorage.setItem('jack.userName',savedName);
+  rememberFromMessage(text);
+  if(/что\s+ты\s+помнишь\s+обо\s+мне|что\s+ты\s+знаешь\s+обо\s+мне/i.test(text)){
+    const memory=localStorage.getItem('jack.memory')||'';
+    const answer='Вот что я помню:'+ (savedName?'\n• Тебя зовут '+savedName+'.':'') +(memory?'\n'+memory:'\nПока других фактов нет. Можешь написать «Запомни: ...».');
+    c.messages.push({role:'assistant',content:answer});presentAssistant(answer);persist();sending=false;$('send').disabled=false;return;
+  }
   if(/как\s+меня\s+зовут|мо[её]\s+имя|как\s+меня\s+называют/i.test(text)){
     const answer=savedName?'Тебя зовут '+savedName+'. Я сохранил это имя.':'Я пока не знаю твоего имени. Напиши: «Меня зовут Дмитрий. Запомни это».';
     c.messages.push({role:'assistant',content:answer});presentAssistant(answer);persist();sending=false;$('send').disabled=false;return;
