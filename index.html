@@ -25,7 +25,7 @@ function newChat(){active=null;$('messages').innerHTML='';$('welcome').style.dis
 function detectUserName(messages){
   for(const m of messages){
     if(m.role!=='user')continue;
-    const match=m.content.match(/(?:меня зовут|зовут меня|мо[её] имя)\\s+([а-яё][а-яё-]{1,29})/i);
+    const match=m.content.match(/(?:меня зовут|зовут меня|мо[её] имя)\s+([а-яё][а-яё-]{1,29})/i);
     if(match){
       const raw=match[1].toLocaleLowerCase('ru');
       return raw.charAt(0).toLocaleUpperCase('ru')+raw.slice(1);
@@ -42,7 +42,7 @@ async function send(){
   addMessage({role:'user',content:text});persist();
   const savedName=detectUserName(c.messages);
   if(savedName)localStorage.setItem('jack.userName',savedName);
-  if(/как\\s+меня\\s+зовут|мо[её]\\s+имя|как\\s+меня\\s+называют/i.test(text)){
+  if(/как\s+меня\s+зовут|мо[её]\s+имя|как\s+меня\s+называют/i.test(text)){
     const answer=savedName?'Тебя зовут '+savedName+'. Я сохранил это имя.':'Я пока не знаю твоего имени. Напиши: «Меня зовут Дмитрий. Запомни это».';
     c.messages.push({role:'assistant',content:answer});addMessage({role:'assistant',content:answer});persist();return;
   }
