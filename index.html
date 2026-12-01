@@ -16,7 +16,7 @@
 </div>
 <div class="modal-back" id="modal"><div class="modal"><h2>Настройки подключения</h2><label for="endpoint">Адрес вашего API-сервера</label><input id="endpoint" placeholder="https://ваш-сервер.example/api/chat"><label for="model">Модель Ollama</label><select id="model"><option value="qwen2.5:0.5b">qwen2.5:0.5b — лёгкая (рекомендуется)</option><option value="qwen2.5:3b">qwen2.5:3b — требует больше памяти</option></select><button type="button" class="secondary" id="refreshModels" style="margin-top:8px">Обновить список моделей</button><p class="notice" id="modelStatus">Список можно загрузить с установленного Ollama. Модель 3B может не запуститься на ПК с 4 ГБ ОЗУ.</p><label for="memory">Память Джека (важные сведения и предпочтения)</label><textarea id="memory" placeholder="Например: отвечай по-русски, предпочитай краткие пошаговые инструкции..."></textarea><p class="notice">Не вставляйте секретный API-ключ OpenAI в публичное приложение или GitHub Pages. Ключ должен храниться на защищённом сервере. Эта версия пока содержит интерфейс и не подключена к модели OpenAI.</p><div class="actions"><button class="secondary" id="closeModal">Закрыть</button><button class="primary" id="save">Сохранить</button></div></div></div>
 <script>
-const $=id=>document.getElementById(id);let chats=JSON.parse(localStorage.getItem('jack.chats')||'[]');let active=null;
+const $=id=>document.getElementById(id);let chats=JSON.parse(localStorage.getItem('jack.chats')||'[]');let active=null;let sending=false;
 function persist(){localStorage.setItem('jack.chats',JSON.stringify(chats));renderHistory()}
 function renderHistory(){$('history').innerHTML='';chats.slice().reverse().forEach(c=>{const b=document.createElement('button');b.textContent=c.title||'Новый чат';b.onclick=()=>openChat(c.id);$('history').append(b)})}
 function openChat(id){active=id;const c=chats.find(x=>x.id===id);$('messages').innerHTML='';(c?.messages||[]).forEach(addMessage);$('welcome').style.display=c?.messages?.length?'none':'block';$('side').classList.remove('open')}
@@ -44,7 +44,9 @@ function detectUserName(messages){
   return localStorage.getItem('jack.userName')||'';
 }
 async function send(){
+  if(sending)return;
   const text=$('prompt').value.trim();if(!text)return;
+  sending=true;$('send').disabled=true;
   if(!active){active=crypto.randomUUID();chats.push({id:active,title:text.slice(0,42),messages:[]})}
   const c=chats.find(x=>x.id===active);
   c.messages.push({role:'user',content:text});
@@ -54,22 +56,28 @@ async function send(){
   if(savedName)localStorage.setItem('jack.userName',savedName);
   if(/как\s+меня\s+зовут|мо[её]\s+имя|как\s+меня\s+называют/i.test(text)){
     const answer=savedName?'Тебя зовут '+savedName+'. Я сохранил это имя.':'Я пока не знаю твоего имени. Напиши: «Меня зовут Дмитрий. Запомни это».';
-    c.messages.push({role:'assistant',content:answer});addMessage({role:'assistant',content:answer});persist();return;
+    c.messages.push({role:'assistant',content:answer});addMessage({role:'assistant',content:answer});persist();sending=false;$('send').disabled=false;return;
   }
   const endpoint=localStorage.getItem('jack.endpoint');
-  if(!endpoint){const warning='Интерфейс готов, но ИИ ещё не подключён. Укажите адрес защищённого API-сервера в настройках.';c.messages.push({role:'assistant',content:warning});addMessage({role:'assistant',content:warning});persist();return}
+  if(!endpoint){const warning='Интерфейс готов, но ИИ ещё не подключён. Укажите адрес защищённого API-сервера в настройках.';c.messages.push({role:'assistant',content:warning});addMessage({role:'assistant',content:warning});persist();sending=false;$('send').disabled=false;return}
   try{
     const userName=localStorage.getItem('jack.userName')||'';
-    const systemText='Ты — Джек, дружелюбный русскоязычный ИИ-помощник. Отвечай по-русски, понятно и по делу. Учитывай контекст беседы. Не выдумывай факты.'+
+    const systemText='Ты — Джек, дружелюбный русскоязычный ИИ-помощник. ВСЕГДА отвечай только на русском языке, даже если пользователь написал по-английски. Не используй английские приветствия и английские фразы. Отвечай понятно и по делу. Учитывай контекст беседы. Не выдумывай факты.'+
       (userName?'\\nИмя пользователя: '+userName+'. Не путай его с именем помощника. Если спрашивают имя пользователя, отвечай: '+userName+'.':'')+
       (localStorage.getItem('jack.memory')?'\\nДолговременная память о пользователе:\\n'+localStorage.getItem('jack.memory'):'');
     const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:localStorage.getItem('jack.model')||'qwen2.5:0.5b',messages:[{role:'system',content:systemText},...c.messages.slice(-10)]})});
     const raw=await res.text();if(!res.ok)throw new Error('HTTP '+res.status+' — '+raw.slice(0,700));
     let data;try{data=JSON.parse(raw)}catch{throw new Error('Некорректный ответ сервера: '+raw.slice(0,300))};
-    const answer=data.reply||data.message||data.choices?.[0]?.message?.content||'Сервер вернул пустой ответ.';
+    let answer=data.reply||data.message||data.choices?.[0]?.message?.content||'Сервер вернул пустой ответ.';
+    if(/[A-Za-z]{3,}/.test(answer)&&!/[А-Яа-яЁё]/.test(answer)){
+      const retryMessages=[{role:'system',content:'Ты — русскоязычный помощник. Перепиши следующий текст естественно и полностью на русском языке. Не добавляй английских слов.'},{role:'user',content:'Переведи на русский и сохрани смысл: '+answer}];
+      const retry=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:localStorage.getItem('jack.model')||'qwen2.5:0.5b',messages:retryMessages})});
+      if(retry.ok){const retryData=await retry.json();const russian=retryData.reply||retryData.message||retryData.choices?.[0]?.message?.content;if(russian&&/[А-Яа-яЁё]/.test(russian))answer=russian}
+      if(!/[А-Яа-яЁё]/.test(answer))answer='Модель ответила на английском. Пожалуйста, повтори вопрос — я попробую ещё раз на русском.';
+    }
     c.messages.push({role:'assistant',content:answer});addMessage({role:'assistant',content:answer});
   }catch(e){const answer='Не удалось получить ответ от сервера: '+e.message;c.messages.push({role:'assistant',content:answer});addMessage({role:'assistant',content:answer})}
-  persist();
+  persist();sending=false;$('send').disabled=false;
 }
 async function loadModels(){
   const select=$('model'),saved=localStorage.getItem('jack.model')||'qwen2.5:0.5b';
@@ -111,14 +119,14 @@ function speakText(text){
   if(russian)utterance.voice=russian;
   window.speechSynthesis.speak(utterance);
 }
-let recognition=null,listening=false;
+let recognition=null,listening=false,voiceResultHandled=false;
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SpeechRecognition){
   recognition=new SpeechRecognition();recognition.lang='ru-RU';recognition.interimResults=false;recognition.continuous=false;
-  recognition.onstart=()=>{listening=true;$('mic').classList.add('listening');$('mic').textContent='⏹'};
+  recognition.onstart=()=>{voiceResultHandled=false;listening=true;$('mic').classList.add('listening');$('mic').textContent='⏹'};
   recognition.onend=()=>{listening=false;$('mic').classList.remove('listening');$('mic').textContent='🎙'};
   recognition.onerror=e=>{listening=false;$('mic').classList.remove('listening');$('mic').textContent='🎙';if(e.error!=='no-speech')alert('Ошибка микрофона: '+e.error)};
-  recognition.onresult=e=>{const transcript=e.results[0][0].transcript.trim();if(transcript){$('prompt').value=transcript;send()}};
+  recognition.onresult=e=>{if(voiceResultHandled)return;const result=e.results[e.resultIndex||0];if(!result||!result.isFinal)return;const transcript=result[0].transcript.trim();if(transcript){voiceResultHandled=true;$('prompt').value=transcript;send()}};
 }
 $('mic').onclick=()=>{
   if(!recognition){alert('Распознавание речи не поддерживается этим браузером. Попробуй Chrome или Edge.');return}
